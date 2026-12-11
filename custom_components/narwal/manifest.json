@@ -12,8 +12,8 @@
   "issue_tracker": "https://github.com/sytchi/NarwalIntegration/issues",
   "requirements": [
     "websockets>=17.4",
-    "bbpb>=1.4.0",
-    "Pillow>=9.0.0"
+    "bbpb>=1.4.2",
+    "Pillow>=13.0.0"
   ],
   "version": "2.1.5"
 }

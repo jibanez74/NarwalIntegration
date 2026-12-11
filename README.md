@@ -329,7 +329,7 @@ is exactly the format the card's **"Generate rooms config"** button expects:
 
 - Narwal vacuum on the same local network as Home Assistant
 - Port 9002 reachable (no firewall blocking)
-- Home Assistant 2025.1.0+ / Python 3.12+
+- Home Assistant 2026.11.0+ (standalone client requires Python 3.12+)
 
 ## Known Limitations
 
