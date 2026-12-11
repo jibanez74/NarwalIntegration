@@ -119,6 +119,7 @@ class TestCoordinatorResilience:
         coordinator._prev_working_status = MagicMock()
 
         state = NarwalState()
+        state.map_data = MagicMock()
         coordinator._on_state_update(state)
 
         assert coordinator._consecutive_failures == 0

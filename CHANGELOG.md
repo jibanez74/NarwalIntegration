@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Installation now requires Home Assistant 2026.11.0 or newer to accommodate
+  Pillow 13.0.0. The standalone client still supports Python 3.12.
+  See the [dependency audit](docs/dependency-audit.md) for upstream findings.
+
 ### Fixed
 - Map camera: the `rooms` attribute is no longer computed on the event loop.
   Decoding the saved-map grid and tracing every room contour ran inline in the

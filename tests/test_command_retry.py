@@ -8,8 +8,6 @@ again after a human pressed "wake robot" and then resume a second time.
 
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 import websockets.exceptions
 
@@ -32,13 +30,6 @@ PREFIX = "/QoEsI5qYXO/dev"
 SUCCESS_RESPONSE = build_frame(
     f"{PREFIX}/{TOPIC_CMD_RESUME}", b"\x08\x01", header_byte=PROTOBUF_FIELD5_TAG
 )
-
-
-@pytest.fixture(autouse=True, scope="module")
-def _leave_a_running_loop_behind():
-    """Hand a fresh event loop back to whatever module runs next."""
-    yield
-    asyncio.set_event_loop(asyncio.new_event_loop())
 
 
 class FakeWebSocket:

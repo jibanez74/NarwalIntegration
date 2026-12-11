@@ -11,8 +11,8 @@ git clone https://github.com/sytchi/NarwalIntegration.git
 cd NarwalIntegration
 python3.13 -m venv .venv          # use Python 3.13 — 3.14 currently breaks the test stubs
 source .venv/bin/activate
-pip install -r requirements.txt -r requirements-dev.txt
-pytest tests/
+python -m pip install -r requirements-dev.txt
+python -W error -m pytest tests/
 ```
 
 All tests must pass before a PR is merged; the `validate.yml` workflow also
