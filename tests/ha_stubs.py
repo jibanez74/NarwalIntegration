@@ -112,6 +112,9 @@ def install() -> None:
 
     ha_uc = _mod("homeassistant.helpers.update_coordinator", ha_helpers)
 
+    class UpdateFailed(Exception):
+        pass
+
     class _DataUpdateCoordinator:
         def __init__(self, *a: object, **kw: object) -> None:
             pass
@@ -119,8 +122,20 @@ def install() -> None:
         def __class_getitem__(cls, item: object) -> type:
             return cls
 
+        def async_set_updated_data(self, data: object) -> None:
+            self.data = data
+            self.last_update_success = True
+
+        async def async_refresh(self) -> None:
+            try:
+                data = await self._async_update_data()
+            except UpdateFailed:
+                self.last_update_success = False
+            else:
+                self.async_set_updated_data(data)
+
     ha_uc.DataUpdateCoordinator = _DataUpdateCoordinator  # type: ignore[attr-defined]
-    ha_uc.UpdateFailed = type("UpdateFailed", (Exception,), {})  # type: ignore[attr-defined]
+    ha_uc.UpdateFailed = UpdateFailed  # type: ignore[attr-defined]
 
     class _CoordinatorEntity:
         """Stub for CoordinatorEntity base class."""

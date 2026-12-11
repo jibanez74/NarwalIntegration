@@ -8,6 +8,8 @@ again after a human pressed "wake robot" and then resume a second time.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 import websockets.exceptions
 
@@ -70,7 +72,8 @@ def make_client(ws: FakeWebSocket) -> NarwalClient:
     client = NarwalClient("10.0.0.1", device_id="dev")
     client._ws = ws
     client._connected.set()
-    client._listener_active = True
+    client._command_ready.set()
+    client._listen_task = asyncio.current_task()
     client._robot_awake = True
     ws.client = client
     return client

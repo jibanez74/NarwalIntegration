@@ -6,6 +6,7 @@ UpdateFailed after the threshold, and resets counters on success/push.
 
 from __future__ import annotations
 
+import struct
 import sys
 from unittest.mock import AsyncMock, MagicMock, PropertyMock
 
@@ -16,8 +17,18 @@ import tests.ha_stubs  # noqa: E402
 
 tests.ha_stubs.install()
 
+from homeassistant.components.vacuum import VacuumActivity  # noqa: E402
+
 from custom_components.narwal.coordinator import NarwalCoordinator  # noqa: E402
-from custom_components.narwal.narwal_client import NarwalConnectionError, NarwalState  # noqa: E402
+from custom_components.narwal.narwal_client import (  # noqa: E402
+    MapData,
+    NarwalCommandError,
+    NarwalConnectionError,
+    NarwalState,
+    build_frame,
+)
+from custom_components.narwal.sensor import NarwalChargingStateSensor  # noqa: E402
+from custom_components.narwal.vacuum import NarwalVacuum  # noqa: E402
 
 UpdateFailed = sys.modules["homeassistant.helpers.update_coordinator"].UpdateFailed
 
@@ -148,3 +159,43 @@ class TestCoordinatorResilience:
 
         assert result is coordinator.client.state
         assert coordinator._consecutive_failures == 1
+
+
+async def test_first_docked_broadcast_restores_entities(monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = MagicMock()
+    entry.data = {"host": "localhost", "port": 9002, "device_id": "dev"}
+    coordinator = NarwalCoordinator(MagicMock(), entry)
+    coordinator.config_entry = entry
+    client = coordinator.client
+    client.state.map_data = MapData()
+    client.on_state_update = coordinator._on_state_update
+    vacuum = NarwalVacuum(coordinator)
+    charging = NarwalChargingStateSensor(coordinator)
+
+    def docked_frame(battery: float) -> bytes:
+        # Battery SOC (field 2), DOCKED_V2 (3.1), on-dock indicator (11).
+        payload = b"\x15" + struct.pack("<f", battery) + b"\x1a\x02\x08\x02\x58\x03"
+        return build_frame("/QoEsI5qYXO/dev/status/robot_base_status", payload)
+
+    await client._handle_message(docked_frame(76))
+    monkeypatch.setattr(type(client), "connected", PropertyMock(return_value=True))
+    poll = AsyncMock(side_effect=NarwalCommandError("No response to status poll"))
+    monkeypatch.setattr(client, "get_status", poll)
+
+    for _ in range(4):
+        await coordinator.async_refresh()
+        assert vacuum.available and charging.available
+        assert vacuum.activity == VacuumActivity.DOCKED
+        assert charging.native_value == "charging"
+        assert coordinator.data.battery_level == 76
+
+    await coordinator.async_refresh()
+    assert not vacuum.available and not charging.available
+
+    await client._handle_message(docked_frame(77))
+    assert vacuum.available and charging.available
+    assert vacuum.activity == VacuumActivity.DOCKED
+    assert charging.native_value == "charging"
+    assert coordinator.data.battery_level == 77
+    assert coordinator._consecutive_failures == 0
+    assert poll.await_count == 5
