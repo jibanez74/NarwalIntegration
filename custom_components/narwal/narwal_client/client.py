@@ -207,6 +207,7 @@ class NarwalClient:
         try:
             self._ws = await websockets.connect(
                 self.url,
+                proxy=None,
                 ping_interval=WS_PING_INTERVAL,
                 ping_timeout=WS_PING_TIMEOUT,
             )

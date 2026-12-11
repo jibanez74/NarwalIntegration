@@ -196,3 +196,14 @@ class TestStartLegacyAndV2Fallback:
 
         mock_send.assert_awaited_once()
         assert result.result_code == CommandResult.NOT_APPLICABLE
+
+
+async def test_connect_disables_proxy() -> None:
+    client = NarwalClient("192.168.1.100")
+
+    with patch("narwal_client.client.websockets.connect", new_callable=AsyncMock) as connect:
+        await client.connect()
+
+    connect.assert_awaited_once()
+    assert connect.await_args.kwargs["proxy"] is None
+    assert client.connected
