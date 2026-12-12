@@ -916,6 +916,9 @@ class NarwalClient:
                     )
                     await self._send_wake_burst()
                     last_resub_time = time.monotonic()
+                    if self._robot_awake:
+                        consecutive_wake_failures = 0
+                        continue
 
                     # Escalation: after repeated failures, force a fresh
                     # WebSocket connection. Close the socket — the listener

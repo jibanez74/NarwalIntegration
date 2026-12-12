@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Status polls and commands now wait for the WebSocket listener to finish
   reconnecting. A dropped reply can no longer be mistaken for a reply from
-  the next connection. After an outage, the first status broadcast restores
+  the next connection. A robot that responds during the last wake attempt
+  keeps its connection. After an outage, the first status broadcast restores
   availability even if the robot's battery and dock state have not changed.
 - Map camera: the `rooms` attribute is no longer computed on the event loop.
   Decoding the saved-map grid and tracing every room contour ran inline in the

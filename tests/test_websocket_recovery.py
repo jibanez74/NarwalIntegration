@@ -202,3 +202,32 @@ async def test_disconnect_during_wake_releases_waiting_command(sockets, monkeypa
         await client.disconnect()
         await status
         assert listener.done() and replacement.closed and not replacement.sent
+
+
+@pytest.mark.parametrize("responds", [True, False])
+async def test_last_wake_attempt_only_reconnects_if_still_silent(
+    sockets, monkeypatch: pytest.MonkeyPatch, responds: bool,
+) -> None:
+    original, _ = sockets
+    client = NarwalClient("localhost", device_id="dev")
+    await client.connect()
+    monkeypatch.setattr("narwal_client.client.KEEPALIVE_INTERVAL", 0)
+    attempts = 0
+
+    async def wake() -> None:
+        nonlocal attempts
+        attempts += 1
+        if responds and attempts == client._WAKE_RECONNECT_THRESHOLD:
+            await client._handle_message(DOCKED)
+
+    async def heartbeat(frame: bytes) -> None:
+        # End the test after the first normal keepalive on the same socket.
+        client._connected.clear()
+
+    monkeypatch.setattr(client, "_send_wake_burst", wake)
+    monkeypatch.setattr(original, "send", heartbeat)
+    async with asyncio.timeout(2):
+        await client._keepalive_loop()
+    assert attempts == client._WAKE_RECONNECT_THRESHOLD
+    assert original.closed is not responds
+    await client.disconnect()
