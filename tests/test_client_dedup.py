@@ -12,25 +12,10 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
-
 from narwal_client.client import DEDUP_CACHE_MAX_TOPICS, NarwalClient
 from narwal_client.protocol import build_frame
 
 PREFIX = "/QoEsI5qYXO/test_device_id_000000000000000"
-
-
-@pytest.fixture(autouse=True, scope="module")
-def _leave_a_running_loop_behind():
-    """Hand a fresh event loop back to whatever module runs next.
-
-    pytest-asyncio clears the current event loop after the last async test
-    in this module, and some older test modules still call
-    `asyncio.get_event_loop().run_until_complete(...)`, which then raises.
-    """
-    yield
-    asyncio.set_event_loop(asyncio.new_event_loop())
-
 
 # field 3 = varint 1, decodes fine and is stable across calls
 BASE_STATUS_A = b"\x1a\x02\x08\x01"

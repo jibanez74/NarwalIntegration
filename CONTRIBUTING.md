@@ -11,14 +11,18 @@ git clone https://github.com/sytchi/NarwalIntegration.git
 cd NarwalIntegration
 python3.13 -m venv .venv          # use Python 3.13 — 3.14 currently breaks the test stubs
 source .venv/bin/activate
-pip install -r requirements.txt -r requirements-dev.txt
-pytest tests/
+python -m pip install -r requirements-dev.txt
+python -W error -m pytest tests/
 ```
 
 All tests must pass before a PR is merged; the `validate.yml` workflow also
 runs [hacs/action](https://github.com/hacs/action) and
 [hassfest](https://github.com/home-assistant/actions#hassfest), and `lint.yml`
 runs `ruff check`.
+
+Keep runtime requirements in `pyproject.toml` and `requirements.txt` in sync.
+The integration manifest uses the same versions for shared dependencies.
+Home Assistant provides Pillow, so only the standalone client declares it.
 
 ## Repository layout — the one rule that will bite you
 

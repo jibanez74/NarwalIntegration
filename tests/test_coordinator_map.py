@@ -8,7 +8,9 @@ Covers MAP-04 (post-cleaning map refresh) validation gaps:
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 # Install HA stubs before any custom_components import
 import tests.ha_stubs  # noqa: E402
@@ -39,6 +41,9 @@ class TestCoordinatorMapRefresh:
         coordinator.config_entry = mock_entry
         coordinator.client = MagicMock()
         coordinator.client.state = NarwalState()
+        coordinator.client.get_map = AsyncMock()
+        coordinator.client.subscribe_to_topics = AsyncMock()
+        coordinator.client.get_status = AsyncMock()
         coordinator._consecutive_failures = 0
         coordinator._max_failures = 5
         coordinator._fast_poll_remaining = 0
@@ -63,7 +68,7 @@ class TestCoordinatorMapRefresh:
         coordinator.client.last_display_map_age = 0.0
         return coordinator
 
-    def test_missing_map_triggers_fetch(self) -> None:
+    async def test_missing_map_triggers_fetch(self) -> None:
         """When map_data is None and not already pending, schedule map fetch."""
         coordinator = self._make_coordinator()
         state = NarwalState()
@@ -74,9 +79,11 @@ class TestCoordinatorMapRefresh:
 
         assert coordinator._map_fetch_pending is True
         coordinator.config_entry.async_create_background_task.assert_called_once()
-        # Verify the task name contains "map_fetch"
-        call_args = coordinator.config_entry.async_create_background_task.call_args
-        assert "map_fetch" in call_args[0][2]
+        _, fetch, name = coordinator.config_entry.async_create_background_task.call_args.args
+        await fetch
+        assert "map_fetch" in name
+        coordinator.client.get_map.assert_awaited_once_with()
+        coordinator.client.subscribe_to_topics.assert_awaited_once_with()
 
     def test_map_present_no_fetch(self) -> None:
         """When map_data exists, no map fetch is triggered."""
@@ -105,31 +112,21 @@ class TestCoordinatorMapRefresh:
         # No new background task created
         coordinator.config_entry.async_create_background_task.assert_not_called()
 
-    def test_cleaning_to_standby_triggers_dock_refresh(self) -> None:
-        """Transition from CLEANING to STANDBY triggers dock status refresh."""
+    @pytest.mark.parametrize("previous", [WorkingStatus.CLEANING, WorkingStatus.CLEANING_ALT])
+    async def test_cleaning_to_standby_triggers_dock_refresh(self, previous: WorkingStatus) -> None:
+        """Returning to standby from either cleaning state refreshes dock status."""
         coordinator = self._make_coordinator()
-        coordinator._prev_working_status = WorkingStatus.CLEANING
+        coordinator._prev_working_status = previous
         state = NarwalState()
         state.map_data = MagicMock()  # avoid map fetch
         state.working_status = WorkingStatus.STANDBY
 
         coordinator._on_state_update(state)
 
-        # hass.async_create_task should be called for dock refresh
         coordinator.hass.async_create_task.assert_called_once()
+        await coordinator.hass.async_create_task.call_args.args[0]
+        coordinator.client.get_status.assert_awaited_once_with(full_update=True)
         assert coordinator._prev_working_status == WorkingStatus.STANDBY
-
-    def test_cleaning_alt_to_standby_triggers_dock_refresh(self) -> None:
-        """Transition from CLEANING_ALT to STANDBY also triggers dock refresh."""
-        coordinator = self._make_coordinator()
-        coordinator._prev_working_status = WorkingStatus.CLEANING_ALT
-        state = NarwalState()
-        state.map_data = MagicMock()
-        state.working_status = WorkingStatus.STANDBY
-
-        coordinator._on_state_update(state)
-
-        coordinator.hass.async_create_task.assert_called_once()
 
     def test_standby_to_cleaning_no_dock_refresh(self) -> None:
         """Transition from STANDBY to CLEANING does NOT trigger dock refresh."""
@@ -143,7 +140,7 @@ class TestCoordinatorMapRefresh:
 
         coordinator.hass.async_create_task.assert_not_called()
 
-    def test_prev_working_status_tracks_transitions(self) -> None:
+    async def test_prev_working_status_tracks_transitions(self) -> None:
         """_prev_working_status updates after each _on_state_update call."""
         coordinator = self._make_coordinator()
         state = NarwalState()
@@ -158,6 +155,8 @@ class TestCoordinatorMapRefresh:
         state.working_status = WorkingStatus.STANDBY
         coordinator._on_state_update(state)
         assert coordinator._prev_working_status == WorkingStatus.STANDBY
+        coordinator.hass.async_create_task.assert_called_once()
+        await coordinator.hass.async_create_task.call_args.args[0]
 
         # STANDBY -> DOCKED
         state.working_status = WorkingStatus.DOCKED

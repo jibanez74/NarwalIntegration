@@ -7,7 +7,9 @@ CLN-02: narwal_client embedded copy is in sync with canonical copy
 from __future__ import annotations
 
 import filecmp
+import json
 import os
+import tomllib
 from pathlib import Path
 
 import tests.ha_stubs
@@ -17,6 +19,19 @@ tests.ha_stubs.install()
 
 ROOT = Path(__file__).resolve().parent.parent
 INTEGRATION = ROOT / "custom_components" / "narwal"
+
+
+def test_runtime_requirements() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    standalone = set(project["dependencies"])
+    requirements = (ROOT / "requirements.txt").read_text().splitlines()
+    assert standalone == {line.strip() for line in requirements if line.strip() and not line.startswith("#")}
+
+    # Hassfest forbids declaring Home Assistant's own Pillow dependency.
+    pillow = {dep for dep in standalone if dep.lower().startswith("pillow>=")}
+    assert len(pillow) == 1
+    manifest = json.loads((INTEGRATION / "manifest.json").read_text())
+    assert set(manifest["requirements"]) == standalone - pillow
 
 
 class TestCLN01PlatformRegistration:

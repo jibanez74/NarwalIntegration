@@ -202,18 +202,19 @@ class TestSwathLayerTransparencyInvariant:
 
     def test_uncovered_pixels_are_fully_zero(self) -> None:
         layer = extend_swath_layer(None, GW, GH, SCALE, _quads(150))
-        zero_alpha_but_coloured = [
-            px for px in layer.getdata() if px[3] == 0 and px[:3] != (0, 0, 0)
-        ]
-        assert zero_alpha_but_coloured == []
+        for y in range(layer.height):
+            for x in range(layer.width):
+                pixel = layer.getpixel((x, y))
+                if pixel[3] == 0:
+                    assert pixel[:3] == (0, 0, 0), (x, y)
 
     def test_drawn_pixels_are_never_alpha_zero(self) -> None:
         blank = extend_swath_layer(None, GW, GH, SCALE, [])
         drawn = extend_swath_layer(None, GW, GH, SCALE, _quads(150))
         assert drawn.tobytes() != blank.tobytes()  # something was drawn
-        alphas = {px[3] for px in drawn.getdata()}
-        assert alphas - {0}, "the strip fill must be visible"
-        assert 0 in alphas, "the strip must not cover the whole canvas"
+        min_alpha, max_alpha = drawn.getchannel("A").getextrema()
+        assert max_alpha > 0, "the strip fill must be visible"
+        assert min_alpha == 0, "the strip must not cover the whole canvas"
 
     def test_copy_of_layer_equals_composite_onto_transparent(self) -> None:
         # The exact substitution render_overlay makes, pinned on this layer.

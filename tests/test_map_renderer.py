@@ -364,7 +364,7 @@ class TestObstacleRendering:
         assert result_none is not None
         assert result_empty is not None
         # Both should produce identical images
-        assert list(result_none.getdata()) == list(result_empty.getdata())
+        assert result_none.tobytes() == result_empty.tobytes()
 
     def test_out_of_bounds_obstacles_skipped(self) -> None:
         """Obstacles with out-of-bounds coordinates are skipped (no crash)."""
@@ -402,7 +402,7 @@ class TestObstacleRendering:
         img0 = render(0.0)
         img45 = render(45.0)
         assert img0 is not None and img45 is not None
-        assert list(img0.getdata()) != list(img45.getdata())
+        assert img0.tobytes() != img45.tobytes()
 
     def test_obstacle_label_avoids_room_label(self) -> None:
         """Obstacle label at a room centroid renders without crashing and
@@ -436,6 +436,6 @@ class TestObstacleRendering:
         assert result_without is not None
         assert result_with is not None
         # Images should differ (obstacle drawn on one but not other)
-        assert list(result_without.getdata()) != list(result_with.getdata())
+        assert result_without.tobytes() != result_with.tobytes()
 
 
