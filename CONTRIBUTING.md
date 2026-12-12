@@ -20,6 +20,10 @@ runs [hacs/action](https://github.com/hacs/action) and
 [hassfest](https://github.com/home-assistant/actions#hassfest), and `lint.yml`
 runs `ruff check`.
 
+Keep runtime requirements in `pyproject.toml` and `requirements.txt` in sync.
+The integration manifest uses the same versions for shared dependencies.
+Home Assistant provides Pillow, so only the standalone client declares it.
+
 ## Repository layout — the one rule that will bite you
 
 The protocol client lives **twice** in the tree:
