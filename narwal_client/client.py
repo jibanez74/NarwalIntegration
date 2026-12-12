@@ -152,11 +152,10 @@ class NarwalClient:
 
         self._ws: Any = None
         self._listen_task: asyncio.Task[None] | None = None
-        self._heartbeat_task: asyncio.Task[None] | None = None
-        self._keepalive_task: asyncio.Task[None] | None = None
         self._connected = asyncio.Event()
+        # A reconnect opens the socket before its listener can deliver replies.
+        self._command_ready = asyncio.Event()
         self._should_reconnect = True
-        self._listener_active = False  # True when start_listening() is running recv loop
         self._robot_awake = False  # True once we receive a broadcast
         self._last_broadcast_time: float = 0.0  # monotonic time of last broadcast
         self._last_display_map_time: float = 0.0  # monotonic time of last display_map
@@ -164,7 +163,7 @@ class NarwalClient:
         # before the expensive decode + entity fan-out (see _is_duplicate_broadcast)
         self._last_payloads: dict[str, bytes] = {}
         # Queue for field5 command responses
-        self._response_queue: asyncio.Queue[NarwalMessage] = asyncio.Queue()
+        self._response_queue: asyncio.Queue[NarwalMessage | None] = asyncio.Queue()
         # Lock to prevent concurrent send_command calls from racing on the queue
         self._command_lock = asyncio.Lock()
         # How often _decode_protobuf had to fall back to blackboxprotobuf
@@ -212,6 +211,8 @@ class NarwalClient:
                 ping_timeout=WS_PING_TIMEOUT,
             )
             self._connected.set()
+            if self._listen_task is None:
+                self._command_ready.set()
             _LOGGER.info("Connected to Narwal vacuum at %s", self.url)
         except (OSError, websockets.exceptions.WebSocketException) as e:
             raise NarwalConnectionError(
@@ -355,23 +356,28 @@ class NarwalClient:
     async def disconnect(self) -> None:
         """Disconnect from the vacuum and stop all tasks."""
         self._should_reconnect = False
-        self._listener_active = False
         self._robot_awake = False
         self._connected.clear()
+        # Release commands waiting through reconnect so they can see shutdown.
+        self._command_ready.set()
+        self._command_ready.clear()
 
-        for task in (self._heartbeat_task, self._keepalive_task, self._listen_task):
-            if task and not task.done():
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
+        listener = self._listen_task
+        if listener and not listener.done():
+            listener.cancel()
+            try:
+                await listener
+            except asyncio.CancelledError:
+                pass
 
-        if self._ws:
-            await self._ws.close()
-            self._ws = None
+        await self._close_socket()
 
         _LOGGER.info("Disconnected from Narwal vacuum")
+
+    async def _close_socket(self) -> None:
+        if self._ws is not None:
+            await self._ws.close()
+            self._ws = None
 
     async def start_listening(self) -> None:
         """Start the persistent message listener with auto-reconnect.
@@ -379,9 +385,21 @@ class NarwalClient:
         This method runs indefinitely until disconnect() is called.
         """
         self._should_reconnect = True
-        retry_delay = RECONNECT_INITIAL_DELAY
 
+        # Finish any startup command's direct read before taking ownership.
+        async with self._command_lock:
+            if self._listen_task is not None:
+                raise RuntimeError("WebSocket listener already running")
+            self._listen_task = asyncio.current_task()
+        try:
+            await self._listen_with_reconnect()
+        finally:
+            self._listen_task = None
+
+    async def _listen_with_reconnect(self) -> None:
+        retry_delay = RECONNECT_INITIAL_DELAY
         while self._should_reconnect:
+            workers: list[asyncio.Task[None]] = []
             try:
                 if not self.connected:
                     await self.connect()
@@ -393,9 +411,9 @@ class NarwalClient:
                     await self._send_wake_burst()
 
                 retry_delay = RECONNECT_INITIAL_DELAY  # reset on success
-                self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
-                self._keepalive_task = asyncio.create_task(self._keepalive_loop())
-                self._listener_active = True
+                workers.append(asyncio.create_task(self._heartbeat_loop()))
+                workers.append(asyncio.create_task(self._keepalive_loop()))
+                self._command_ready.set()
 
                 async for raw_message in self._ws:
                     if isinstance(raw_message, bytes):
@@ -418,15 +436,18 @@ class NarwalClient:
             except Exception:
                 _LOGGER.exception("Unexpected error in listener")
             finally:
-                self._listener_active = False
+                self._command_ready.clear()
+                # A sent command must stop waiting on the old socket's queue.
+                self._response_queue.put_nowait(None)
+                self._response_queue = asyncio.Queue()
                 self._robot_awake = False
                 self._connected.clear()
-                # Forget deduplication history: after a reconnect the first
-                # frame of every topic must reach the entities again.
-                self._last_payloads.clear()
-                for task in (self._heartbeat_task, self._keepalive_task):
-                    if task and not task.done():
-                        task.cancel()
+                self.reset_broadcast_cache()
+                for task in workers:
+                    task.cancel()
+                if workers:
+                    await asyncio.gather(*workers, return_exceptions=True)
+                await self._close_socket()
 
             if not self._should_reconnect:
                 break
@@ -508,6 +529,10 @@ class NarwalClient:
             )
         if self.on_state_update:
             self.on_state_update(self.state)
+
+    def reset_broadcast_cache(self) -> None:
+        """Deliver the first broadcast after an outage even if nothing changed."""
+        self._last_payloads.clear()
 
     def _is_duplicate_broadcast(self, short_topic: str, payload: bytes) -> bool:
         """Return True when this payload repeats the previous one verbatim.
@@ -891,6 +916,9 @@ class NarwalClient:
                     )
                     await self._send_wake_burst()
                     last_resub_time = time.monotonic()
+                    if self._robot_awake:
+                        consecutive_wake_failures = 0
+                        continue
 
                     # Escalation: after repeated failures, force a fresh
                     # WebSocket connection. Close the socket — the listener
@@ -980,17 +1008,19 @@ class NarwalClient:
         return await self._send_command_once(short_topic, payload, timeout)
 
     async def _await_connection(self, timeout: float) -> bool:
-        """Wait for the listener loop to (re)establish the connection."""
-        if self.connected:
+        """Wait for a connection that can deliver command replies."""
+        if self._command_ready.is_set():
             return True
+        if not self._should_reconnect:
+            return False
         try:
-            await asyncio.wait_for(self._connected.wait(), timeout=timeout)
+            await asyncio.wait_for(self._command_ready.wait(), timeout=timeout)
         except TimeoutError:
             _LOGGER.warning(
-                "Still no connection to the robot after %.0fs", timeout
+                "Connection not ready for commands after %.0fs", timeout
             )
             return False
-        return True
+        return self._command_ready.is_set()
 
     async def _send_command_once(
         self,
@@ -1003,10 +1033,15 @@ class NarwalClient:
         Uses a lock to prevent concurrent commands from racing on the
         response queue. Works both with and without start_listening().
         """
-        if not self.connected:
-            raise NarwalConnectionError("Not connected to vacuum")
-
         async with self._command_lock:
+            if not self.connected:
+                raise NarwalConnectionError("Not connected to vacuum")
+            if not await self._await_connection(timeout):
+                raise NarwalConnectionError("Connection not ready for commands")
+
+            # Keep the reply path for the socket on which we send. A reconnect
+            # during send must not switch this command to a new socket's replies.
+            response_queue = self._response_queue if self._listen_task is not None else None
             # Drain any stale responses (e.g. from fire-and-forget wake burst)
             drained = 0
             while not self._response_queue.empty():
@@ -1030,11 +1065,16 @@ class NarwalClient:
             _LOGGER.debug("Sent command: %s (%d bytes)", short_topic, len(frame))
 
             # If listener is running, wait on the queue (avoid concurrent recv)
-            if self._listener_active:
+            if response_queue is not None:
                 try:
                     msg = await asyncio.wait_for(
-                        self._response_queue.get(), timeout=timeout
+                        response_queue.get(), timeout=timeout
                     )
+                    if msg is None:
+                        raise NarwalTransportError(
+                            f"Connection lost awaiting reply for '{short_topic}'",
+                            frame_sent=True,
+                        )
                 except TimeoutError:
                     raise NarwalCommandError(
                         f"No response for command '{short_topic}' within {timeout}s"

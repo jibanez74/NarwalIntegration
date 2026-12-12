@@ -414,6 +414,7 @@ class NarwalCoordinator(DataUpdateCoordinator[NarwalState]):
         except Exception as err:
             self._consecutive_failures += 1
             if self._consecutive_failures >= self._max_failures:
+                self.client.reset_broadcast_cache()
                 raise UpdateFailed(
                     f"Vacuum unreachable for {self._consecutive_failures} consecutive polls"
                 ) from err
@@ -449,4 +450,5 @@ class NarwalCoordinator(DataUpdateCoordinator[NarwalState]):
         await self.client.disconnect()
         if self._listen_task and not self._listen_task.done():
             self._listen_task.cancel()
+            await asyncio.gather(self._listen_task, return_exceptions=True)
         await super().async_shutdown()
