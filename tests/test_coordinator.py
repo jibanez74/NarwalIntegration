@@ -161,7 +161,10 @@ class TestCoordinatorResilience:
         assert coordinator._consecutive_failures == 1
 
 
-async def test_first_docked_broadcast_restores_entities(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("battery", [76, 77])
+async def test_first_docked_broadcast_restores_entities(
+    monkeypatch: pytest.MonkeyPatch, battery: int,
+) -> None:
     entry = MagicMock()
     entry.data = {"host": "localhost", "port": 9002, "device_id": "dev"}
     coordinator = NarwalCoordinator(MagicMock(), entry)
@@ -192,10 +195,10 @@ async def test_first_docked_broadcast_restores_entities(monkeypatch: pytest.Monk
     await coordinator.async_refresh()
     assert not vacuum.available and not charging.available
 
-    await client._handle_message(docked_frame(77))
+    await client._handle_message(docked_frame(battery))
     assert vacuum.available and charging.available
     assert vacuum.activity == VacuumActivity.DOCKED
     assert charging.native_value == "charging"
-    assert coordinator.data.battery_level == 77
+    assert coordinator.data.battery_level == battery
     assert coordinator._consecutive_failures == 0
     assert poll.await_count == 5
